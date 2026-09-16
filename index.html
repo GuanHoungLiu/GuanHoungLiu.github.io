@@ -1,14 +1,3 @@
-<!--<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Static Web Page Test</title>
-</head>
-<body>
-    <h1>Static Web Page Test1</h1>    
-</body>
-</html>-->
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
@@ -117,10 +106,43 @@
     padding: 14px 18px;
   }
 
+  .setter + .setter {
+    margin-top: 10px;
+  }
+
   .setter label {
     font-size: 14px;
     color: rgba(255, 248, 240, 0.85);
     white-space: nowrap;
+  }
+
+  .bedtime-setter {
+    justify-content: flex-start;
+    gap: 10px;
+  }
+
+  .bedtime-setter .check-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    cursor: pointer;
+  }
+
+  .bedtime-setter input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--coral);
+    flex-shrink: 0;
+  }
+
+  .bedtime-setter input[type="time"] {
+    opacity: 1;
+    transition: opacity 0.2s ease;
+  }
+
+  .bedtime-setter input[type="time"]:disabled {
+    opacity: 0.35;
   }
 
   input[type="time"] {
@@ -151,7 +173,7 @@
 <div class="scene">
   <div class="sun" id="sun"></div>
   <div class="card">
-    <div class="eyebrow">距離起床還有</div>
+    <div class="eyebrow" id="eyebrowLabel">距離起床還有</div>
     <div class="countdown" id="countdown">--<span class="unit">時</span>--<span class="unit">分</span>--<span class="unit">秒</span></div>
     <div class="target-line" id="targetLine">請先設定起床時間</div>
 
@@ -160,18 +182,32 @@
       <input type="time" id="wakeTime">
     </div>
 
+    <div class="setter bedtime-setter">
+      <label class="check-label">
+        <input type="checkbox" id="bedtimeEnabled">
+        <span>設定上床時間</span>
+      </label>
+      <input type="time" id="bedtimeInput" disabled>
+    </div>
+
     <div class="status" id="status"></div>
   </div>
 </div>
 
 <script>
-  const STORAGE_KEY = 'wakeup-countdown:time';
+  const STORAGE_KEY_WAKE = 'wakeup-countdown:time';
+  const STORAGE_KEY_BED_ENABLED = 'wakeup-countdown:bedtime-enabled';
+  const STORAGE_KEY_BED_TIME = 'wakeup-countdown:bedtime';
   let wakeTarget = null; // Date object
+  let bedtimeRef = null; // Date object — reference point progress is measured from
   const countdownEl = document.getElementById('countdown');
+  const eyebrowEl = document.getElementById('eyebrowLabel');
   const targetLineEl = document.getElementById('targetLine');
   const statusEl = document.getElementById('status');
   const sunEl = document.getElementById('sun');
   const input = document.getElementById('wakeTime');
+  const bedtimeCheckbox = document.getElementById('bedtimeEnabled');
+  const bedtimeInput = document.getElementById('bedtimeInput');
 
   function pad(n) { return String(n).padStart(2, '0'); }
 
@@ -182,6 +218,21 @@
       target.setDate(target.getDate() + 1);
     }
     return target;
+  }
+
+  // Works out the bedtime reference point used for the progress animation.
+  // If the user set a bedtime, place it on the day before wakeTarget (bedtime
+  // should always precede wake time). Otherwise fall back to "now".
+  function computeBedtimeRef() {
+    if (bedtimeCheckbox.checked && bedtimeInput.value && wakeTarget) {
+      const [hh, mm] = bedtimeInput.value.split(':').map(Number);
+      const ref = new Date(wakeTarget.getFullYear(), wakeTarget.getMonth(), wakeTarget.getDate(), hh, mm, 0, 0);
+      if (ref.getTime() >= wakeTarget.getTime()) {
+        ref.setDate(ref.getDate() - 1);
+      }
+      return ref;
+    }
+    return new Date();
   }
 
   function formatTargetLine(target) {
@@ -201,12 +252,25 @@
       // Time's up — recompute for the next day automatically
       const [hh, mm] = input.value.split(':').map(Number);
       wakeTarget = computeTarget(hh, mm);
+      bedtimeRef = computeBedtimeRef();
       targetLineEl.innerHTML = formatTargetLine(wakeTarget);
       statusEl.textContent = '該起床囉！已自動設定為下一次起床時間';
       diff = wakeTarget.getTime() - now.getTime();
     }
 
-    const totalSeconds = Math.floor(diff / 1000);
+    // What the big number represents depends on whether bedtime is set:
+    // - bedtime set: fixed sleep duration = wake time − bedtime (not tied to "now")
+    // - bedtime not set: live countdown = wake time − now
+    let displayDiff;
+    if (bedtimeCheckbox.checked && bedtimeRef) {
+      displayDiff = wakeTarget.getTime() - bedtimeRef.getTime();
+      eyebrowEl.textContent = '預計睡眠時間';
+    } else {
+      displayDiff = diff;
+      eyebrowEl.textContent = '距離起床還有';
+    }
+
+    const totalSeconds = Math.max(0, Math.floor(displayDiff / 1000));
     const hours = Math.floor(totalSeconds / 3600);
     const minutes = Math.floor((totalSeconds % 3600) / 60);
     const seconds = totalSeconds % 60;
@@ -214,8 +278,10 @@
     countdownEl.innerHTML =
       `${pad(hours)}<span class="unit">時</span>${pad(minutes)}<span class="unit">分</span>${pad(seconds)}<span class="unit">秒</span>`;
 
-    // Move the "sun" up as bedtime-to-wake progresses, purely decorative
-    const progress = Math.max(0, Math.min(1, 1 - diff / (12 * 3600 * 1000)));
+    // Move the "sun" up as bedtime-to-wake progresses in real time, purely decorative
+    const totalSpan = bedtimeRef ? (wakeTarget.getTime() - bedtimeRef.getTime()) : (12 * 3600 * 1000);
+    const safeSpan = totalSpan > 0 ? totalSpan : 12 * 3600 * 1000;
+    const progress = Math.max(0, Math.min(1, 1 - diff / safeSpan));
     sunEl.style.bottom = `${-60 + progress * 260}px`;
   }
 
@@ -235,19 +301,19 @@
 
   const hasStorage = storageAvailable();
 
-  function saveToStorage(value) {
+  function saveToStorage(key, value) {
     if (!hasStorage) return;
     try {
-      localStorage.setItem(STORAGE_KEY, value);
+      localStorage.setItem(key, value);
     } catch (e) {
       // Silently ignore — countdown still works, just won't persist
     }
   }
 
-  function loadFromStorage() {
+  function loadFromStorage(key) {
     if (!hasStorage) return null;
     try {
-      return localStorage.getItem(STORAGE_KEY);
+      return localStorage.getItem(key);
     } catch (e) {
       return null;
     }
@@ -257,19 +323,45 @@
     if (!input.value) return;
     const [hh, mm] = input.value.split(':').map(Number);
     wakeTarget = computeTarget(hh, mm);
+    bedtimeRef = computeBedtimeRef();
     targetLineEl.innerHTML = formatTargetLine(wakeTarget);
     statusEl.textContent = '';
-    saveToStorage(input.value);
+    saveToStorage(STORAGE_KEY_WAKE, input.value);
     tick();
+  });
+
+  bedtimeCheckbox.addEventListener('change', () => {
+    bedtimeInput.disabled = !bedtimeCheckbox.checked;
+    saveToStorage(STORAGE_KEY_BED_ENABLED, bedtimeCheckbox.checked ? '1' : '0');
+    if (wakeTarget) {
+      bedtimeRef = computeBedtimeRef();
+      tick();
+    }
+  });
+
+  bedtimeInput.addEventListener('change', () => {
+    if (!bedtimeInput.value) return;
+    saveToStorage(STORAGE_KEY_BED_TIME, bedtimeInput.value);
+    if (wakeTarget) {
+      bedtimeRef = computeBedtimeRef();
+      tick();
+    }
   });
 
   // Initialize — wrapped so nothing here can halt the whole page
   try {
-    const saved = loadFromStorage();
+    const savedBedEnabled = loadFromStorage(STORAGE_KEY_BED_ENABLED);
+    const savedBedTime = loadFromStorage(STORAGE_KEY_BED_TIME);
+    bedtimeCheckbox.checked = savedBedEnabled === '1';
+    bedtimeInput.disabled = !bedtimeCheckbox.checked;
+    bedtimeInput.value = savedBedTime || '23:00';
+
+    const saved = loadFromStorage(STORAGE_KEY_WAKE);
     input.value = saved || '07:00';
     input.dispatchEvent(new Event('change'));
+
     if (saved) {
-      statusEl.textContent = '已載入上次設定的起床時間';
+      statusEl.textContent = '已載入上次設定';
     } else if (!hasStorage) {
       statusEl.textContent = '此預覽環境不支援儲存，設定不會保留';
     }
